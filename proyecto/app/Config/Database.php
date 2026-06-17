@@ -1,0 +1,82 @@
+<?php
+namespace App\Config;
+
+use PDO;
+use PDOException;
+
+class Database {
+    private const HOST = 'localhost';
+    private const DB_NAME = 'psi_mlk';
+    private const USER = 'root';
+    private const PASSWORD = '';
+    private const CHARSET = 'utf8mb4';
+
+    public static function getConnection(): PDO {
+        $dsnWithoutDb = sprintf('mysql:host=%s;charset=%s', self::HOST, self::CHARSET);
+
+        try {
+            $pdo = new PDO($dsnWithoutDb, self::USER, self::PASSWORD, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            ]);
+
+            $pdo->exec(sprintf(
+                'CREATE DATABASE IF NOT EXISTS `%s` CHARACTER SET %s COLLATE %s_unicode_ci',
+                self::DB_NAME,
+                self::CHARSET,
+                self::CHARSET
+            ));
+
+            $dsnWithDb = sprintf('mysql:host=%s;dbname=%s;charset=%s', self::HOST, self::DB_NAME, self::CHARSET);
+            $connection = new PDO($dsnWithDb, self::USER, self::PASSWORD, [
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            ]);
+
+           
+            $sqlFile = __DIR__ . '/../../database/create_proyecto_table.sql';
+            if (file_exists($sqlFile)) {
+                $sqlContent = file_get_contents($sqlFile);
+               
+                $statements = preg_split('/;\s*\n/', $sqlContent);
+                foreach ($statements as $statement) {
+                    $stmt = trim($statement);
+                    if ($stmt !== '') {
+                        try {
+                            $connection->exec($stmt);
+                        } catch (PDOException $e) {
+                            
+                        }
+                    }
+                }
+            }
+
+           
+            $currentColumns = $connection->query("SHOW COLUMNS FROM proyecto")->fetchAll(PDO::FETCH_COLUMN);
+            $fkExists = false;
+            $stmt = $connection->prepare(
+                "SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE
+                 WHERE TABLE_SCHEMA = :db AND TABLE_NAME = 'proyecto' AND COLUMN_NAME = 'idLineaInvestigacion' AND REFERENCED_TABLE_NAME = 'linea_investigacion'"
+            );
+            $stmt->bindValue(':db', self::DB_NAME, PDO::PARAM_STR);
+            $stmt->execute();
+            if ($stmt->fetch()) {
+                $fkExists = true;
+            }
+
+            if (!$fkExists && in_array('idLineaInvestigacion', $currentColumns, true)) {
+                try {
+                    $connection->exec(
+                        'ALTER TABLE proyecto ADD CONSTRAINT fk_proyecto_linea_investigacion FOREIGN KEY (idLineaInvestigacion) REFERENCES linea_investigacion(idLineaInvestigacion) ON DELETE SET NULL'
+                    );
+                } catch (PDOException $e) {
+                    // Si falla, continuar; el SQL ya intentó crearla.
+                }
+            }
+
+            return $connection;
+        } catch (PDOException $e) {
+            die('Error de conexión: ' . $e->getMessage());
+        }
+    }
+}
